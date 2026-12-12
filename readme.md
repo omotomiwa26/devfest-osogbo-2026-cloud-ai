@@ -33,6 +33,7 @@ Reference implementation for **DevFest Osogbo 2026** (UNIOSUN Auditorium — Dec
 ```
 ## Repository Structure 
 
+```text
 devfest-osogbo-2026-cloud-ai/
 ├── .github/workflows/
 │   └── terraform-gitops.yml       # Keyless WIF auth, terraform fmt/validate/plan/apply + canary dispatch
@@ -48,7 +49,7 @@ devfest-osogbo-2026-cloud-ai/
 │   └── ai-worker/                 # Decoupled Vertex AI (google-genai) worker with prompt isolation
 └── scripts/
     └── traffic_probe.py           # Continuous HTTP probe verifying zero dropped requests during rollouts
-
+```
 
 ## Key Architectural Decisions & Trade-offs
 
@@ -70,4 +71,4 @@ devfest-osogbo-2026-cloud-ai/
 
 - Keyless GitOps Security (WIF):
 
-    - GitHub Actions authenticates to GCP via Workload Identity Federation (OIDC) bound strictly to this repository—eliminating static JSON service account keys.
+    - GitHub Actions authenticates to GCP via Workload Identity Federation (OIDC) bound strictly to this repository eliminating static JSON service account keys.
