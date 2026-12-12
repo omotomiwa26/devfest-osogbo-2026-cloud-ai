@@ -1,0 +1,88 @@
+name: Terraform GitOps (Cloud Run)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-gitops.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-gitops.yml"
+  workflow_dispatch:
+    inputs:
+      v1_traffic_percent:
+        description: "Traffic percentage for v1 revision (0-100)"
+        required: true
+        default: "100"
+      v2_traffic_percent:
+        description: "Traffic percentage for v2 revision (0-100)"
+        required: true
+        default: "0"
+
+permissions:
+  contents: read
+  id-token: write # Required for OIDC token exchange with Google Cloud
+
+env:
+  TF_WORKING_DIR: infra/terraform
+  GCP_REGION: europe-west1
+  GCP_PROJECT_ID: devfest-osogbo-2026-cloud-ai
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Authenticate to Google Cloud via WIF
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Format & Validate
+        run: |
+          terraform fmt -check -recursive
+          terraform validate
+
+      - name: Terraform Plan
+        env:
+          TF_VAR_project_id: ${{ env.GCP_PROJECT_ID }}
+          TF_VAR_region: ${{ env.GCP_REGION }}
+          TF_VAR_image_v1: ${{ vars.IMAGE_V1 }}
+          TF_VAR_image_v2: ${{ vars.IMAGE_V2 }}
+          TF_VAR_v1_traffic_percent: ${{ inputs.v1_traffic_percent || '100' }}
+          TF_VAR_v2_traffic_percent: ${{ inputs.v2_traffic_percent || '0' }}
+        run: terraform plan -out=tfplan
+
+      - name: Terraform Apply (main push or manual dispatch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          TF_VAR_project_id: ${{ env.GCP_PROJECT_ID }}
+          TF_VAR_region: ${{ env.GCP_REGION }}
+          TF_VAR_image_v1: ${{ vars.IMAGE_V1 }}
+          TF_VAR_image_v2: ${{ vars.IMAGE_V2 }}
+          TF_VAR_v1_traffic_percent: ${{ inputs.v1_traffic_percent || '100' }}
+          TF_VAR_v2_traffic_percent: ${{ inputs.v2_traffic_percent || '0' }}
+        run: terraform apply -auto-approve tfplan
