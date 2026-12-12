@@ -13,6 +13,10 @@ on:
       - ".github/workflows/terraform-gitops.yml"
   workflow_dispatch:
     inputs:
+      active_revision:
+        description: "Active template revision to create/keep (v1 or v2)"
+        required: true
+        default: "v1"
       v1_traffic_percent:
         description: "Traffic percentage for v1 revision (0-100)"
         required: true
@@ -74,7 +78,9 @@ jobs:
           TF_VAR_image_v2: ${{ vars.IMAGE_V2 }}
           TF_VAR_v1_traffic_percent: ${{ inputs.v1_traffic_percent || '100' }}
           TF_VAR_v2_traffic_percent: ${{ inputs.v2_traffic_percent || '0' }}
+          TF_VAR_active_revision: ${{ inputs.active_revision || 'v1' }}
         run: terraform plan -out=tfplan
+        
 
       - name: Terraform Apply (main push or manual dispatch)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -85,4 +91,5 @@ jobs:
           TF_VAR_image_v2: ${{ vars.IMAGE_V2 }}
           TF_VAR_v1_traffic_percent: ${{ inputs.v1_traffic_percent || '100' }}
           TF_VAR_v2_traffic_percent: ${{ inputs.v2_traffic_percent || '0' }}
+          TF_VAR_active_revision: ${{ inputs.active_revision || 'v1' }}
         run: terraform apply -auto-approve tfplan
