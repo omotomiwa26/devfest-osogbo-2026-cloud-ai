@@ -1,29 +1,45 @@
+locals {
+  active_image = var.active_revision == "v2" ? var.image_v2 : var.image_v1
+}
+
 resource "google_cloud_run_v2_service" "api" {
   name                = var.service_name
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false # Set to true for real production environments
 
-  # Revision v1 template
+  lifecycle {
+    precondition {
+      condition     = var.v1_traffic_percent + var.v2_traffic_percent == 100
+      error_message = "v1_traffic_percent + v2_traffic_percent must equal 100."
+    }
+    precondition {
+      condition     = !(var.active_revision == "v1" && var.v2_traffic_percent > 0)
+      error_message = "Deploy v2 (active_revision = \"v2\") before routing traffic to v2."
+    }
+  }
+
   template {
-    revision        = "${var.service_name}-v1"
+    revision        = "${var.service_name}-${var.active_revision}"
     service_account = google_service_account.api_sa.email
 
     scaling {
-      min_instance_count = 1 # Keeps 1 warm instance to avoid cold starts during demo/peak hours
+      min_instance_count = 1 # Keeps 1 warm instance to avoid cold starts during peak hours
       max_instance_count = 5 # Caps scale-out to protect downstream resources & budgets
     }
 
     containers {
-      image = var.image_v1
+      image = local.active_image
+
       ports {
         container_port = 8080
       }
 
       env {
         name  = "APP_REVISION"
-        value = "v1"
+        value = var.active_revision
       }
+
       env {
         name  = "CLOUD_RUN_REGION"
         value = var.region
@@ -48,59 +64,21 @@ resource "google_cloud_run_v2_service" "api" {
     }
   }
 
-  # Revision v2 template (canary / new release)
-  template {
-    revision        = "${var.service_name}-v2"
-    service_account = google_service_account.api_sa.email
-
-    scaling {
-      min_instance_count = 1
-      max_instance_count = 5
-    }
-
-    containers {
-      image = var.image_v2
-      ports {
-        container_port = 8080
-      }
-
-      env {
-        name  = "APP_REVISION"
-        value = "v2"
-      }
-      env {
-        name  = "CLOUD_RUN_REGION"
-        value = var.region
-      }
-
-      resources {
-        limits = {
-          cpu    = "1"
-          memory = "512Mi"
-        }
-      }
-
-      startup_probe {
-        http_get {
-          path = "/healthz"
-          port = 8080
-        }
-        initial_delay_seconds = 2
-        period_seconds        = 5
-        failure_threshold     = 3
-      }
+  dynamic "traffic" {
+    for_each = var.v1_traffic_percent > 0 ? [1] : []
+    content {
+      type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
+      revision = "${var.service_name}-v1"
+      percent  = var.v1_traffic_percent
     }
   }
 
-  traffic {
-    type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
-    revision = "${var.service_name}-v1"
-    percent  = var.v1_traffic_percent
-  }
-
-  traffic {
-    type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
-    revision = "${var.service_name}-v2"
-    percent  = var.v2_traffic_percent
+  dynamic "traffic" {
+    for_each = var.v2_traffic_percent > 0 ? [1] : []
+    content {
+      type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
+      revision = "${var.service_name}-v2"
+      percent  = var.v2_traffic_percent
+    }
   }
 }
