@@ -4,12 +4,13 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
+from urllib.parse import quote
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from urllib.parse import quote
+
 
 from app.tenant import get_verified_tenant_id
 
