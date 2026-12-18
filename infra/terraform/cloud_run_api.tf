@@ -18,7 +18,7 @@ resource "google_cloud_run_v2_service" "api" {
       error_message = "Deploy v2 (active_revision = \"v2\") before routing traffic to v2."
     }
 
-   
+
   }
 
   template {
