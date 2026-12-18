@@ -18,11 +18,7 @@ resource "google_cloud_run_v2_service" "api" {
       error_message = "Deploy v2 (active_revision = \"v2\") before routing traffic to v2."
     }
 
-    # Prevents Terraform from trying to overwrite immutable revision names
-    # (schoolbase-api-v1 / schoolbase-api-v2) when only shifting traffic.
-    ignore_changes = [
-      template[0].revision,
-    ]
+   
   }
 
   template {
