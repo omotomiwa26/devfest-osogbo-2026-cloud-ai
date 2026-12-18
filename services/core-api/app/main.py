@@ -5,10 +5,18 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+import httpx
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.tenant import get_verified_tenant_id
+
+from urllib.parse import quote
+
+SERVICE_ACCOUNT_EMAIL = os.getenv(
+    "SERVICE_ACCOUNT_EMAIL",
+    "schoolbase-api-sa@devfest-osogbo-2026-cloud-ai.iam.gserviceaccount.com",
+)
 
 APP_REVISION = os.getenv("APP_REVISION", "v1")
 SERVICE_REGION = os.getenv("CLOUD_RUN_REGION", "europe-west1")
@@ -31,9 +39,67 @@ class InsightRequest(BaseModel):
 class InsightJobResponse(BaseModel):
     job_id: str
     tenant_id: str
-    status: Literal["queued", "completed"]
+    status: Literal["queued", "completed", "failed"]
     revision: str
     accepted_at: str
+
+
+def _get_identity_token(audience: str) -> str | None:
+    """Fetches a Cloud Run OIDC ID token for the service's custom SA."""
+    encoded_audience = quote(audience, safe="")
+    metadata_url = (
+        "http://metadata.google.internal/computeMetadata/v1/"
+        f"instance/service-accounts/{SERVICE_ACCOUNT_EMAIL}/identity"
+        f"?audience={encoded_audience}&format=full"
+    )
+    try:
+        r = httpx.get(metadata_url, headers={"Metadata-Flavor": "Google"}, timeout=3.0)
+        if r.status_code == 200:
+            return r.text.strip()
+        print(f"[worker-dispatch] metadata token status={r.status_code} body={r.text[:200]}", flush=True)
+    except httpx.HTTPError as exc:
+        print(f"[worker-dispatch] metadata token error: {exc}", flush=True)
+    return None
+
+
+def _dispatch_to_worker(
+    store_key: tuple[str, str],
+    job_id: str,
+    tenant_id: str,
+    payload: InsightRequest,
+) -> None:
+    worker_url = os.getenv("AI_WORKER_URL", AI_WORKER_URL).strip()
+    if not worker_url:
+        print("[worker-dispatch] AI_WORKER_URL is empty; skipping dispatch", flush=True)
+        return
+
+    headers = {"Content-Type": "application/json", "X-Tenant-ID": tenant_id}
+    token = _get_identity_token(worker_url)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        resp = httpx.post(
+            f"{worker_url.rstrip('/')}/tasks/process",
+            headers=headers,
+            json={
+                "job_id": job_id,
+                "tenant_id": tenant_id,
+                "subject": payload.subject,
+                "summary_context": payload.summary_context,
+            },
+            timeout=30.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        JOB_STORE[store_key]["status"] = "completed"
+        JOB_STORE[store_key]["model"] = data.get("model")
+        JOB_STORE[store_key]["summary"] = data.get("summary")
+        print(f"[worker-dispatch] job_id={job_id} completed via {data.get('model')}", flush=True)
+    except Exception as exc:
+        JOB_STORE[store_key]["status"] = "failed"
+        JOB_STORE[store_key]["error"] = str(exc)
+        print(f"[worker-dispatch] job_id={job_id} failed: {exc}", flush=True)
 
 
 @app.middleware("http")
@@ -54,9 +120,7 @@ def healthz():
 @app.get("/api/v1/records")
 def list_tenant_records(tenant_id: str = Depends(get_verified_tenant_id)):
     """Demonstrates tenant-scoped data access and zero-downtime v1 -> v2 response evolution."""
-    tenant_jobs = [
-        job for (tid, _), job in JOB_STORE.items() if tid == tenant_id
-    ]
+    tenant_jobs = [job for (tid, _), job in JOB_STORE.items() if tid == tenant_id]
     base_payload = {
         "tenant_id": tenant_id,
         "revision": APP_REVISION,
@@ -78,6 +142,7 @@ def list_tenant_records(tenant_id: str = Depends(get_verified_tenant_id)):
 )
 def enqueue_ai_insight(
     payload: InsightRequest,
+    background_tasks: BackgroundTasks,
     tenant_id: str = Depends(get_verified_tenant_id),
 ):
     """
@@ -110,6 +175,8 @@ def enqueue_ai_insight(
         "accepted_at": accepted_at,
     }
     JOB_STORE[store_key] = record
+
+    background_tasks.add_task(_dispatch_to_worker, store_key, job_id, tenant_id, payload)
 
     return InsightJobResponse(
         job_id=job_id,
