@@ -25,7 +25,7 @@ resource "google_cloud_run_v2_service" "api" {
 
     scaling {
       min_instance_count = 1 # Keeps 1 warm instance to avoid cold starts during peak hours
-      max_instance_count = 5 # Caps scale-out to protect downstream resources & budgets
+      max_instance_count = 1 # Caps scale-out to protect downstream resources & budgets
     }
 
     containers {
@@ -43,6 +43,11 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "CLOUD_RUN_REGION"
         value = var.region
+      }
+
+      env {
+        name  = "AI_WORKER_URL"
+        value = "https://schoolbase-ai-worker-c2drrgiuta-ew.a.run.app"
       }
 
       resources {
