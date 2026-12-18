@@ -17,10 +17,15 @@ resource "google_cloud_run_v2_service" "api" {
       condition     = !(var.active_revision == "v1" && var.v2_traffic_percent > 0)
       error_message = "Deploy v2 (active_revision = \"v2\") before routing traffic to v2."
     }
+
+    # Prevents Terraform from trying to overwrite immutable revision names
+    # (schoolbase-api-v1 / schoolbase-api-v2) when only shifting traffic.
+    ignore_changes = [
+      template[0].revision,
+    ]
   }
 
   template {
-    revision        = "${var.service_name}-${var.active_revision}"
     service_account = google_service_account.api_sa.email
 
     scaling {
