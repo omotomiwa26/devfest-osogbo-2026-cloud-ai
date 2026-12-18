@@ -7,7 +7,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 
 PROJECT_ID = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
-MODEL_NAME = os.getenv("VERTEX_MODEL", "gemini-2.5-flash")
+MODEL_NAME = os.getenv("VERTEX_MODEL", "gemini-3.5-flash-lite")
 
 app = FastAPI(title="Async Tenant-Scoped AI Worker")
 
